@@ -10,8 +10,9 @@ for the ~seconds it takes to run) triggered daily by **Cloud Scheduler**.
 
 ## How it works
 
-1. `unsplash.py` calls `GET /photos/random?orientation=portrait` on the
-   Unsplash API, then re-requests the photo's `raw` URL with
+1. `unsplash.py` calls `GET /photos/random?orientation=portrait&count=30` on
+   the Unsplash API and picks one of the returned photos that isn't in the
+   recently-used list (see below), then re-requests its `raw` URL with
    `w=1200&h=1600&fit=crop&crop=entropy` query parameters so Unsplash's
    imgix backend returns an image already constrained to exactly
    1200x1600 — no client-side cropping needed. It also pings the photo's
@@ -30,6 +31,27 @@ for the ~seconds it takes to run) triggered daily by **Cloud Scheduler**.
    `gs://$GCS_BUCKET/$OBJECT_NAME` (default `latest.png`), overwriting the
    previous day's image so the public URL stays fixed:
    `https://storage.googleapis.com/$GCS_BUCKET/latest.png`.
+
+### Avoiding repeats
+
+`/photos/random` has a small `count` parameter (30 max), so each run asks
+for 30 candidates in a single API call and picks one at random that isn't
+among the last `RECENT_PHOTO_LIMIT` (default 15) used photos. That window
+is roughly two weeks of daily runs.
+
+The list of used IDs is kept in `STATE_OBJECT` — a small JSON file in the
+same bucket, newest first. It's written only *after* a successful upload,
+so a run that fails partway doesn't burn the photo's place in the list.
+The read path treats a missing, unparseable or unexpected-shaped file as
+"no photos to avoid" rather than failing, so a first run or a corrupted
+state file degrades gracefully rather than breaking the job.
+
+If every candidate happens to be one of the recent photos (possible with a
+narrow `UNSPLASH_QUERY`), the job logs a warning and reuses one rather than
+failing. Set `RECENT_PHOTO_LIMIT=0` to disable this behaviour entirely.
+
+The state object is public-readable along with the rest of the bucket; it
+contains only Unsplash photo IDs, which are public anyway.
 
 ### Palette calibration
 
@@ -285,3 +307,6 @@ dashboard button. Or from a shell:
 | `OBJECT_NAME`           | no       | `latest.png` | Fixed object name (keeps the public URL stable)         |
 | `ARCHIVE_OBJECTS`       | no       | `false`      | If `true`, also stores a dated copy under `archive/`      |
 | `UNSPLASH_QUERY`        | no       | (unset)      | Optional Unsplash search term to bias photo selection      |
+| `RECENT_PHOTO_LIMIT`    | no       | `15`         | How many previously used photos to avoid (0 disables)      |
+| `UNSPLASH_CANDIDATE_COUNT` | no    | `30`         | Candidates fetched per run to choose an unseen one from     |
+| `STATE_OBJECT`          | no       | `state/recent_photo_ids.json` | Bucket object holding the recently used IDs |

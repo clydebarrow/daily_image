@@ -12,19 +12,27 @@ import io
 logger = logging.getLogger("daily_image")
 
 UNSPLASH_API_BASE = "https://api.unsplash.com"
+UNSPLASH_MAX_COUNT = 30
 
 
-def fetch_random_photo(access_key: str, query: str | None = None) -> dict:
-    """Return metadata for a random portrait-oriented Unsplash photo.
+def fetch_random_photos(
+    access_key: str, count: int = UNSPLASH_MAX_COUNT, query: str | None = None
+) -> list[dict]:
+    """Return metadata for `count` random portrait-oriented Unsplash photos.
+
+    Fetching a batch in one call (rather than one photo at a time) lets the
+    caller skip photos it has used recently without spending extra API
+    requests. Unsplash caps `count` at 30.
 
     Unsplash's /photos/random sits behind a CDN that caches responses by the
     exact request URL, so two calls with an identical query string can return
-    the same cached photo instead of a fresh random pick. `_cb` is an unused
+    the same cached photos instead of fresh random picks. `_cb` is an unused
     parameter that only exists to vary the URL per call and bust that cache.
     """
     params = {
         "orientation": "portrait",
         "content_filter": "high",
+        "count": max(1, min(count, UNSPLASH_MAX_COUNT)),
         "_cb": uuid.uuid4().hex,
     }
     if query:
@@ -37,7 +45,9 @@ def fetch_random_photo(access_key: str, query: str | None = None) -> dict:
         timeout=30,
     )
     resp.raise_for_status()
-    return resp.json()
+    payload = resp.json()
+    # /photos/random returns a bare object for count=1, a list otherwise.
+    return payload if isinstance(payload, list) else [payload]
 
 
 def notify_download(photo: dict, access_key: str) -> None:

@@ -1,9 +1,14 @@
-"""Upload a Pillow image to Google Cloud Storage as a PNG."""
+"""Google Cloud Storage helpers: image upload and job state."""
 
 import io
+import json
+import logging
 
 from google.cloud import storage
+from google.cloud.exceptions import NotFound
 from PIL import Image
+
+logger = logging.getLogger("daily_image")
 
 
 def upload_png(
@@ -39,3 +44,42 @@ def upload_png(
     blob.cache_control = "no-cache, must-revalidate"
     blob.upload_from_file(buf, content_type="image/png")
     return blob.public_url
+
+
+def load_recent_photo_ids(bucket_name: str, object_name: str) -> list[str]:
+    """Read the recently-used Unsplash photo IDs, newest first.
+
+    Returns an empty list if the object doesn't exist yet (first run) or is
+    unreadable -- a missing memory means "no photos to avoid", which is a
+    safe default, so this never raises for those cases.
+    """
+    blob = storage.Client().bucket(bucket_name).blob(object_name)
+    try:
+        raw = blob.download_as_text()
+    except NotFound:
+        return []
+    except Exception as exc:
+        logger.warning("Could not read %s, treating as empty: %s", object_name, exc)
+        return []
+
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        logger.warning("Could not parse %s, treating as empty: %s", object_name, exc)
+        return []
+
+    ids = data.get("photo_ids") if isinstance(data, dict) else data
+    if not isinstance(ids, list):
+        return []
+    return [i for i in ids if isinstance(i, str)]
+
+
+def save_recent_photo_ids(
+    bucket_name: str, object_name: str, photo_ids: list[str]
+) -> None:
+    """Write the recently-used photo IDs, newest first."""
+    blob = storage.Client().bucket(bucket_name).blob(object_name)
+    blob.cache_control = "no-store"
+    blob.upload_from_string(
+        json.dumps({"photo_ids": list(photo_ids)}), content_type="application/json"
+    )
