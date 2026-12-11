@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 from caption import add_attribution
 from dither import dither_to_spectra_e6, snap_to_spectra_e6
-from storage import load_recent_photo_ids, save_recent_photo_ids, upload_png
+from storage import load_query, load_recent_photo_ids, save_recent_photo_ids, upload_png
 from unsplash import download_constrained_image, fetch_random_photos, notify_download
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -54,10 +54,15 @@ def main() -> None:
     image_height = int(os.environ.get("IMAGE_HEIGHT", "1600"))
     object_name = os.environ.get("OBJECT_NAME", "latest.png")
     archive_objects = os.environ.get("ARCHIVE_OBJECTS", "false").lower() == "true"
-    unsplash_query = os.environ.get("UNSPLASH_QUERY") or None
     recent_limit = int(os.environ.get("RECENT_PHOTO_LIMIT", "15"))
     candidate_count = int(os.environ.get("UNSPLASH_CANDIDATE_COUNT", "30"))
     state_object = os.environ.get("STATE_OBJECT", "state/recent_photo_ids.json")
+    query_object = os.environ.get("QUERY_OBJECT", "state/query.json")
+
+    unsplash_query = (
+        load_query(gcs_bucket, query_object) or os.environ.get("UNSPLASH_QUERY") or None
+    )
+    logger.info("Search query: %s", unsplash_query or "(none)")
 
     recent_ids = load_recent_photo_ids(gcs_bucket, state_object) if recent_limit else []
     logger.info("Avoiding %d recently used photo(s)", len(recent_ids))

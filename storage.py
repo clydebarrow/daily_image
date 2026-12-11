@@ -83,3 +83,24 @@ def save_recent_photo_ids(
     blob.upload_from_string(
         json.dumps({"photo_ids": list(photo_ids)}), content_type="application/json"
     )
+
+
+def load_query(bucket_name: str, object_name: str) -> str | None:
+    """Read the search query set through the trigger service.
+
+    Returns None if the object is missing, unreadable or has no query, so the
+    caller can fall back to its default.
+    """
+    blob = storage.Client().bucket(bucket_name).blob(object_name)
+    try:
+        data = json.loads(blob.download_as_text())
+    except NotFound:
+        return None
+    except Exception as exc:
+        logger.warning("Could not read %s, ignoring: %s", object_name, exc)
+        return None
+
+    query = data.get("query") if isinstance(data, dict) else None
+    if not isinstance(query, str):
+        return None
+    return query.strip() or None

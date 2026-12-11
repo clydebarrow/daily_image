@@ -241,10 +241,17 @@ according to its default retry policy if the initial invocation fails.
 
 ## Re-running on demand (Home Assistant, curl, etc.)
 
-`trigger/` is a tiny Cloud Run service. `POST /run` with a bearer token
-starts the job through the Cloud Run Jobs API and returns `202`
-immediately; the job itself takes a couple of minutes. It is POST-only, so
-link prefetchers can't trigger it by accident.
+`trigger/` is a tiny Cloud Run service. All its endpoints need the same
+bearer token:
+
+- `POST /run` starts the job through the Cloud Run Jobs API and returns `202`
+  immediately; the job itself takes a couple of minutes. It is POST-only, so
+  link prefetchers can't trigger it by accident.
+- `POST /query` with `{"query": "<text>"}` sets the Unsplash search query used
+  by every later run. It is stored in `state/query.json` in the bucket and
+  takes priority over `UNSPLASH_QUERY`. An empty query removes it, so
+  `UNSPLASH_QUERY` (or no query) is used again.
+- `GET /query` returns the stored query, or `""` if none is set.
 
 ```bash
 # one-time setup (token is generated straight into Secret Manager)
@@ -259,6 +266,9 @@ gcloud secrets add-iam-policy-binding daily-image-trigger-token \
 gcloud run jobs add-iam-policy-binding "$JOB_NAME" --region="$REGION" \
   --member="serviceAccount:daily-image-trigger@$PROJECT_ID.iam.gserviceaccount.com" \
   --role=roles/run.invoker
+gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
+  --member="serviceAccount:daily-image-trigger@$PROJECT_ID.iam.gserviceaccount.com" \
+  --role=roles/storage.objectUser
 
 gcloud builds submit trigger/ \
   --tag "$REGION-docker.pkg.dev/$PROJECT_ID/$REPO/daily-image-trigger:latest"
@@ -266,7 +276,7 @@ gcloud run deploy daily-image-trigger \
   --image="$REGION-docker.pkg.dev/$PROJECT_ID/$REPO/daily-image-trigger:latest" \
   --region="$REGION" \
   --service-account="daily-image-trigger@$PROJECT_ID.iam.gserviceaccount.com" \
-  --set-env-vars="PROJECT_ID=$PROJECT_ID,REGION=$REGION,JOB_NAME=$JOB_NAME" \
+  --set-env-vars="PROJECT_ID=$PROJECT_ID,REGION=$REGION,JOB_NAME=$JOB_NAME,GCS_BUCKET=$BUCKET" \
   --set-secrets="TRIGGER_TOKEN=daily-image-trigger-token:latest" \
   --max-instances=1 --memory=256Mi
 
@@ -290,11 +300,21 @@ rest_command:
     headers:
       authorization: !secret daily_image_trigger_auth
     timeout: 30
+  set_daily_image_query:
+    url: "https://daily-image-trigger-708822966235.us-central1.run.app/query"
+    method: post
+    headers:
+      authorization: !secret daily_image_trigger_auth
+    content_type: "application/json"
+    payload: '{"query": {{ query | to_json }}}'
+    timeout: 30
 ```
 
 Then call `rest_command.refresh_daily_image` from an automation, script or
-dashboard button. Or from a shell:
-`curl -X POST -H "Authorization: Bearer $TOKEN" <service-url>/run`.
+dashboard button, and `rest_command.set_daily_image_query` with
+`data: {query: "mountains"}` to change the query. Or from a shell:
+`curl -X POST -H "Authorization: Bearer $TOKEN" <service-url>/run` and
+`curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"query": "mountains"}' <service-url>/query`.
 
 ## Environment variables
 
@@ -306,7 +326,8 @@ dashboard button. Or from a shell:
 | `IMAGE_HEIGHT`          | no       | `1600`       | Output height in pixels                                 |
 | `OBJECT_NAME`           | no       | `latest.png` | Fixed object name (keeps the public URL stable)         |
 | `ARCHIVE_OBJECTS`       | no       | `false`      | If `true`, also stores a dated copy under `archive/`      |
-| `UNSPLASH_QUERY`        | no       | (unset)      | Optional Unsplash search term to bias photo selection      |
+| `UNSPLASH_QUERY`        | no       | (unset)      | Optional Unsplash search term to bias photo selection; the query set with `POST /query` takes priority |
 | `RECENT_PHOTO_LIMIT`    | no       | `15`         | How many previously used photos to avoid (0 disables)      |
 | `UNSPLASH_CANDIDATE_COUNT` | no    | `30`         | Candidates fetched per run to choose an unseen one from     |
 | `STATE_OBJECT`          | no       | `state/recent_photo_ids.json` | Bucket object holding the recently used IDs |
+| `QUERY_OBJECT`          | no       | `state/query.json` | Bucket object holding the query set with `POST /query` (job and trigger) |
